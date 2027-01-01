@@ -20,6 +20,7 @@ from sfco_nav.envs.discrete_vln_env import DiscreteVLNEnv
 from sfco_nav.envs.habitat_vln_env import HabitatVLNEnv
 from sfco_nav.eval.metrics import BenchmarkSummary, format_comparison_table
 from sfco_nav.eval.runner import run_episodes
+from sfco_nav.llm.client import build_llm_client
 from sfco_nav.perception.detector import build_detector
 
 
@@ -78,7 +79,8 @@ def make_env(args: argparse.Namespace, cfg: ConfigNode, shared_detector) -> Base
     return HabitatVLNEnv(
         cfg=cfg,
         vlnce_episodes_path=args.vlnce_episodes,
-        num_generated_episodes_per_scene=int(args.num_episodes or 5),
+        num_generated_episodes_per_scene=2,
+        max_total_episodes=int(args.num_episodes or 5),
         grounding_detector=shared_detector,
         seed=int(cfg.seed),
     )
@@ -95,17 +97,19 @@ def main() -> None:
         base_cfg.perception.detector = "mock"
 
     shared_detector = build_detector(base_cfg.perception)
+    shared_llm = build_llm_client(base_cfg.llm)
     report = {}
 
-    # Table III: Confidence threshold sweep (1.0, 0.95, 0.85, 0.6, 0.4)
-    if args.study in ("all", "threshold"):
-        thresh_summaries: List[BenchmarkSummary] = []
-        for tau in args.thresholds:
-            cfg_t = base_cfg.copy_deep()
-            cfg_t.bridge.enabled = True
-            cfg_t.bridge.confidence_threshold = float(tau)
-            with make_env(args, cfg_t, shared_detector) as env:
-                agent = SFCoNavAgent(cfg=cfg_t, detector=shared_detector)
+    with make_env(args, base_cfg, shared_detector) as env:
+        # Table III: Confidence threshold sweep (1.0, 0.95, 0.85, 0.6, 0.4)
+        if args.study in ("all", "threshold"):
+            thresh_summaries: List[BenchmarkSummary] = []
+            for tau in args.thresholds:
+                env.rewind()
+                cfg_t = base_cfg.copy_deep()
+                cfg_t.bridge.enabled = True
+                cfg_t.bridge.confidence_threshold = float(tau)
+                agent = SFCoNavAgent(cfg=cfg_t, llm_client=shared_llm, detector=shared_detector)
                 summary = run_episodes(
                     agent=agent,
                     env=env,
@@ -113,25 +117,25 @@ def main() -> None:
                     method_name=f"SFCo-Nav-{tau}",
                 )
                 thresh_summaries.append(summary)
-        print("\n=== Table III: Confidence Threshold Ablation ===")
-        print(format_comparison_table(thresh_summaries))
-        report["table_iii_thresholds"] = [s.to_dict() for s in thresh_summaries]
+            print("\n=== Table III: Confidence Threshold Ablation ===")
+            print(format_comparison_table(thresh_summaries))
+            report["table_iii_thresholds"] = [s.to_dict() for s in thresh_summaries]
 
-    # Table IV: 2x2 Ablation of Chain Decision x Object-Skill Pair
-    if args.study in ("all", "modules"):
-        mod_summaries: List[BenchmarkSummary] = []
-        combos = [
-            (False, False, "Chain=x | ObjSkill=x"),
-            (True, False, "Chain=v | ObjSkill=x"),
-            (False, True, "Chain=x | ObjSkill=v"),
-            (True, True, "Chain=v | ObjSkill=v (Full SFCo-Nav)"),
-        ]
-        for use_chain, use_skill, label in combos:
-            cfg_m = base_cfg.copy_deep()
-            cfg_m.planner.enable_chain_decision = use_chain
-            cfg_m.planner.enable_object_skill = use_skill
-            with make_env(args, cfg_m, shared_detector) as env:
-                agent = SFCoNavAgent(cfg=cfg_m, detector=shared_detector)
+        # Table IV: 2x2 Ablation of Chain Decision x Object-Skill Pair
+        if args.study in ("all", "modules"):
+            mod_summaries: List[BenchmarkSummary] = []
+            combos = [
+                (False, False, "Chain=x | ObjSkill=x"),
+                (True, False, "Chain=v | ObjSkill=x"),
+                (False, True, "Chain=x | ObjSkill=v"),
+                (True, True, "Chain=v | ObjSkill=v (Full SFCo-Nav)"),
+            ]
+            for use_chain, use_skill, label in combos:
+                env.rewind()
+                cfg_m = base_cfg.copy_deep()
+                cfg_m.planner.enable_chain_decision = use_chain
+                cfg_m.planner.enable_object_skill = use_skill
+                agent = SFCoNavAgent(cfg=cfg_m, llm_client=shared_llm, detector=shared_detector)
                 summary = run_episodes(
                     agent=agent,
                     env=env,
@@ -139,9 +143,9 @@ def main() -> None:
                     method_name=label,
                 )
                 mod_summaries.append(summary)
-        print("\n=== Table IV: Chain Decision & Object-Skill Pair Ablation ===")
-        print(format_comparison_table(mod_summaries))
-        report["table_iv_modules"] = [s.to_dict() for s in mod_summaries]
+            print("\n=== Table IV: Chain Decision & Object-Skill Pair Ablation ===")
+            print(format_comparison_table(mod_summaries))
+            report["table_iv_modules"] = [s.to_dict() for s in mod_summaries]
 
     if args.output_json:
         out_p = Path(args.output_json)

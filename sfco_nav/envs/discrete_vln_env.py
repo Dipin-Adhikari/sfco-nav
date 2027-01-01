@@ -147,6 +147,9 @@ class DiscreteVLNEnv(BaseVLNEnv):
     def current_episode(self) -> Optional[VLNEpisode]:
         return self._cur_ep
 
+    def rewind(self) -> None:
+        self._ep_cursor = -1
+
     def reset(self) -> Tuple[Dict[str, Any], VLNEpisode]:
         if not self.episodes:
             raise RuntimeError("DiscreteVLNEnv has 0 episodes.")

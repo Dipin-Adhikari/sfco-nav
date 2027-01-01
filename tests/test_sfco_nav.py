@@ -20,6 +20,7 @@ from sfco_nav.bridge.graph_alignment import (
 )
 from sfco_nav.config import load_sfco_config
 from sfco_nav.envs.discrete_vln_env import DiscreteVLNEnv
+from sfco_nav.envs.habitat_vln_env import HabitatVLNEnv
 from sfco_nav.eval.runner import run_episodes
 from sfco_nav.eval.visualizer import render_navigation_frame, resolve_ffmpeg_binary
 from sfco_nav.llm.client import MockScriptedLLMClient, RuleBasedFreeLLMClient
@@ -445,6 +446,31 @@ class TestEndToEndSFCoNavVsSFNav(unittest.TestCase):
                 self.assertEqual(vpath.suffix, ".mp4")
             else:
                 self.assertIn(vpath.suffix, (".mp4", ".gif"))
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+    def test_hm3d_basis_glb_scene_discovery(self) -> None:
+        """Ensure HM3D `*.basis.glb` meshes are discovered while `*.semantic.glb` meshes are excluded."""
+        import shutil
+        import tempfile
+
+        tmp_dir = Path(tempfile.mkdtemp(prefix="sfco_hm3d_disc_"))
+        try:
+            scene_folder = tmp_dir / "scene_datasets" / "hm3d" / "val" / "00800-TEEsavR23oF"
+            scene_folder.mkdir(parents=True, exist_ok=True)
+            basis_glb = scene_folder / "TEEsavR23oF.basis.glb"
+            sem_glb = scene_folder / "TEEsavR23oF.semantic.glb"
+            plain_glb = scene_folder / "mp3d_room.glb"
+            basis_glb.write_bytes(b"glb")
+            sem_glb.write_bytes(b"sem")
+            plain_glb.write_bytes(b"glb")
+
+            discovered = HabitatVLNEnv._discover_scenes(None, tmp_dir)
+            self.assertEqual(
+                discovered,
+                sorted([str(basis_glb.resolve()), str(plain_glb.resolve())]),
+            )
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 

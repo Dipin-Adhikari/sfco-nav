@@ -45,7 +45,8 @@ class HabitatVLNEnv(BaseVLNEnv):
         cfg: ConfigNode,
         scene_paths: Optional[Sequence[Union[str, Path]]] = None,
         vlnce_episodes_path: Optional[Union[str, Path]] = None,
-        num_generated_episodes_per_scene: int = 5,
+        num_generated_episodes_per_scene: int = 2,
+        max_total_episodes: Optional[int] = None,
         grounding_detector: Optional[BaseObjectDetector] = None,
         seed: int = 42,
     ) -> None:
@@ -93,13 +94,24 @@ class HabitatVLNEnv(BaseVLNEnv):
                 Path(vlnce_episodes_path),
                 scenes_root=Path(env_cfg.get("data_root", "data")),
             )
+            if max_total_episodes is not None and int(max_total_episodes) > 0:
+                self.episodes = self.episodes[: int(max_total_episodes)]
         else:
+            target_total = (
+                int(max_total_episodes)
+                if (max_total_episodes is not None and int(max_total_episodes) > 0)
+                else len(resolved_scenes) * max(1, int(num_generated_episodes_per_scene))
+            )
+            per_scene = max(1, min(int(num_generated_episodes_per_scene), target_total))
             for s_idx, sp in enumerate(resolved_scenes):
+                if len(self.episodes) >= target_total:
+                    break
+                needed = min(per_scene, target_total - len(self.episodes))
                 self._ensure_sim_scene(sp)
                 self.episodes.extend(
                     self._generate_grounded_episodes_on_scene(
                         scene_path=sp,
-                        num_episodes=num_generated_episodes_per_scene,
+                        num_episodes=needed,
                         seed=self.seed + s_idx * 97,
                     )
                 )
@@ -127,10 +139,11 @@ class HabitatVLNEnv(BaseVLNEnv):
             root = (Path(__file__).resolve().parent.parent.parent / root).resolve()
         if not root.is_dir():
             return []
+        # HM3D meshes are named `<id>.basis.glb`; exclude only `*.semantic.glb` annotation meshes.
         glbs = sorted(
             str(p.resolve())
             for p in root.rglob("*.glb")
-            if not p.name.endswith(".semantic.glb") and "basis" not in p.name
+            if not p.name.endswith(".semantic.glb")
         )
         return glbs
 
@@ -142,19 +155,28 @@ class HabitatVLNEnv(BaseVLNEnv):
         backend_cfg.enable_physics = False
         backend_cfg.allow_sliding = True
 
+        try:
+            import magnum as mn
+
+            hfov_val: Any = mn.Deg(float(self.hfov_deg))
+        except Exception:
+            hfov_val = float(self.hfov_deg)
+
         rgb_spec = habitat_sim.CameraSensorSpec()
         rgb_spec.uuid = "rgb"
         rgb_spec.sensor_type = habitat_sim.SensorType.COLOR
+        rgb_spec.sensor_subtype = habitat_sim.SensorSubType.PINHOLE
         rgb_spec.resolution = [self.rgb_height, self.rgb_width]
         rgb_spec.position = [0.0, self.sensor_height_m, 0.0]
-        rgb_spec.hfov = self.hfov_deg
+        rgb_spec.hfov = hfov_val
 
         depth_spec = habitat_sim.CameraSensorSpec()
         depth_spec.uuid = "depth"
         depth_spec.sensor_type = habitat_sim.SensorType.DEPTH
+        depth_spec.sensor_subtype = habitat_sim.SensorSubType.PINHOLE
         depth_spec.resolution = [self.rgb_height, self.rgb_width]
         depth_spec.position = [0.0, self.sensor_height_m, 0.0]
-        depth_spec.hfov = self.hfov_deg
+        depth_spec.hfov = hfov_val
 
         agent_cfg = habitat_sim.agent.AgentConfiguration()
         agent_cfg.height = self.agent_height_m
@@ -248,7 +270,9 @@ class HabitatVLNEnv(BaseVLNEnv):
             if not self._sim.pathfinder.find_path(sp):
                 continue
             geo_d = float(sp.geodesic_distance)
-            if not (3.2 <= geo_d <= 12.0) or len(sp.points) < 2:
+            min_d = 3.2 if attempts < (max_attempts // 2) else 1.5
+            max_d = 12.0 if attempts < (max_attempts // 2) else 20.0
+            if not (min_d <= geo_d <= max_d) or len(sp.points) < 2:
                 continue
 
             pts = [tuple(float(x) for x in pt) for pt in sp.points]
@@ -281,9 +305,10 @@ class HabitatVLNEnv(BaseVLNEnv):
             else:
                 instruction = f"Move forward along the room, approach the {goal_obj}, and stop."
 
+            scene_tag = Path(scene_path).name.replace(".basis.glb", "").replace(".glb", "")
             generated.append(
                 VLNEpisode(
-                    episode_id=f"{Path(scene_path).stem}_ep{len(generated)}",
+                    episode_id=f"{scene_tag}_ep{len(generated)}",
                     scene_id=scene_path,
                     instruction=instruction,
                     start_position=start_pos,
@@ -348,6 +373,9 @@ class HabitatVLNEnv(BaseVLNEnv):
     @property
     def current_episode(self) -> Optional[VLNEpisode]:
         return self._cur_ep
+
+    def rewind(self) -> None:
+        self._ep_idx = -1
 
     def reset(self) -> Tuple[Dict[str, Any], VLNEpisode]:
         self._ep_idx = (self._ep_idx + 1) % len(self.episodes)

@@ -37,6 +37,10 @@ class BaseVLNEnv:
     def reset(self) -> Tuple[Dict[str, Any], VLNEpisode]:
         raise NotImplementedError
 
+    def rewind(self) -> None:
+        """Reset episode iterator back to the first episode (for apple-to-apple baseline comparison)."""
+        pass
+
     def step(self, action: Any) -> Tuple[Dict[str, Any], bool, Dict[str, Any]]:
         raise NotImplementedError
 

@@ -20,7 +20,8 @@ from sfco_nav.envs.discrete_vln_env import DiscreteVLNEnv
 from sfco_nav.envs.habitat_vln_env import HabitatVLNEnv
 from sfco_nav.eval.metrics import BenchmarkSummary, format_comparison_table
 from sfco_nav.eval.runner import run_episodes
-from sfco_nav.perception.detector import MockObjectDetector, build_detector
+from sfco_nav.llm.client import build_llm_client
+from sfco_nav.perception.detector import BaseObjectDetector, MockObjectDetector, build_detector
 from sfco_nav.types import EpisodeResult
 
 
@@ -85,7 +86,11 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def build_environment(args: argparse.Namespace, cfg: ConfigNode) -> BaseVLNEnv:
+def build_environment(
+    args: argparse.Namespace,
+    cfg: ConfigNode,
+    shared_detector: BaseObjectDetector,
+) -> BaseVLNEnv:
     mode = args.mode
     if mode == "auto":
         if args.dataset_json:
@@ -116,14 +121,14 @@ def build_environment(args: argparse.Namespace, cfg: ConfigNode) -> BaseVLNEnv:
         )
 
     if mode == "habitat":
-        grounding_det = build_detector(cfg.get("perception", {}))
-        eps_per_scene = int(args.num_episodes or 5)
+        total_eps = int(args.num_episodes or 5)
         return HabitatVLNEnv(
             cfg=cfg,
             scene_paths=args.scene or None,
             vlnce_episodes_path=args.vlnce_episodes,
-            num_generated_episodes_per_scene=eps_per_scene,
-            grounding_detector=grounding_det,
+            num_generated_episodes_per_scene=2,
+            max_total_episodes=total_eps,
+            grounding_detector=shared_detector,
             seed=int(cfg.get("seed", 42)),
         )
 
@@ -158,14 +163,15 @@ def main() -> None:
         return _cb
 
     summaries: List[BenchmarkSummary] = []
+    shared_detector = (
+        MockObjectDetector(vision_token_mode=str(cfg.perception.vision_token_mode))
+        if cfg.perception.detector in ("mock", "precomputed")
+        else build_detector(cfg.perception)
+    )
+    shared_llm = build_llm_client(cfg.llm)
 
-    with build_environment(args, cfg) as env:
-        detector = (
-            MockObjectDetector(vision_token_mode=str(cfg.perception.vision_token_mode))
-            if cfg.perception.detector in ("mock", "precomputed")
-            else build_detector(cfg.perception)
-        )
-        sfco_agent = SFCoNavAgent(cfg=cfg, detector=detector)
+    with build_environment(args, cfg, shared_detector) as env:
+        sfco_agent = SFCoNavAgent(cfg=cfg, llm_client=shared_llm, detector=shared_detector)
         if not args.quiet:
             print(
                 f"Running SFCo-Nav | LLM={sfco_agent.llm_client.provider_name}:{sfco_agent.llm_client.model_name} "
@@ -192,19 +198,14 @@ def main() -> None:
         )
         summaries.append(sfco_summary)
 
-    if args.compare_sf_nav:
-        sf_cfg = cfg.copy_deep()
-        sf_cfg.bridge.enabled = False
-        with build_environment(args, sf_cfg) as env_sf:
-            det_sf = (
-                MockObjectDetector(vision_token_mode=str(sf_cfg.perception.vision_token_mode))
-                if sf_cfg.perception.detector in ("mock", "precomputed")
-                else build_detector(sf_cfg.perception)
-            )
-            sf_agent = SFCoNavAgent(cfg=sf_cfg, detector=det_sf)
+        if args.compare_sf_nav:
+            env.rewind()
+            sf_cfg = cfg.copy_deep()
+            sf_cfg.bridge.enabled = False
+            sf_agent = SFCoNavAgent(cfg=sf_cfg, llm_client=shared_llm, detector=shared_detector)
             sf_summary = run_episodes(
                 agent=sf_agent,
-                env=env_sf,
+                env=env,
                 num_episodes=args.num_episodes,
                 method_name=f"SF-Nav ({sf_agent.llm_client.model_name})",
                 on_episode_end=_progress_logger("SF-Nav"),
