@@ -1,0 +1,15 @@
+# Colab / Local HM3D continuous RGB-D profile for SFCo-Nav.
+
+env:
+  mode: "habitat"
+  rgb_width: 320
+  rgb_height: 240
+  hfov_deg: 90.0
+
+perception:
+  detector: "grounding_dino"
+  model_id: "IDEA-Research/grounding-dino-tiny"
+
+bridge:
+  enabled: true
+  confidence_threshold: 0.85

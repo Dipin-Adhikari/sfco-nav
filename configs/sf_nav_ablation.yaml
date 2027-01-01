@@ -1,0 +1,5 @@
+# SF-Nav baseline configuration (Section V-A.3: Slow LLM invoked at every navigation step without bridge).
+
+bridge:
+  enabled: false
+  confidence_threshold: 1.0

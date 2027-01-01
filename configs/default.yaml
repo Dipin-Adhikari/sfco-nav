@@ -1,0 +1,82 @@
+# Default SFCo-Nav configuration (arXiv:2603.01477v1).
+# Supports free LLM APIs (Gemini, Groq, OpenRouter), local HuggingFace GPU LLMs (Colab), Ollama, and OpenAI/DeepSeek.
+
+seed: 42
+
+bridge:
+  enabled: true                       # Set false for SF-Nav baseline (triggers Slow LLM every step)
+  confidence_threshold: 0.85          # tau_C in Eq. 10 / Algorithm 2 (paper recommends 0.85 - 0.95)
+  struct_term: "p11"                  # 'p11' (paper Eq. 9-10) or 'psi_u' (strict TIT 2024 bound)
+  formula_mode: "corrected_tit2024"   # 'corrected_tit2024' or 'paper_literal'
+  min_time_nodes_for_fast: 1
+  min_shared_objects: 1
+
+planner:
+  enable_chain_decision: true         # Table IV ablation: Subgoal Chain Generator f_chain
+  enable_object_skill: true           # Table IV ablation: Object-Skill Pair (o_t, sk_t)
+  max_chain_length: 6                 # Maximum future subgoals N in P_t
+  max_graph_objects_in_prompt: 20     # Cap adjacency entries sent to Policy Analyzer
+
+llm:
+  # 'auto' checks GEMINI_API_KEY -> GROQ_API_KEY -> OPENROUTER_API_KEY -> DEEPSEEK_API_KEY -> OPENAI_API_KEY -> hf_local -> rule_based
+  provider: "auto"
+  model: ""                           # Auto-selected per provider if empty (e.g. gemini-2.5-flash, llama-3.3-70b-versatile, Qwen/Qwen2.5-3B-Instruct)
+  base_url: ""
+  api_key_env: ""
+  temperature: 0.1
+  max_tokens: 512
+  timeout_s: 45.0
+  max_retries: 3
+  cache_responses: false
+  hf_local:
+    model_id: "Qwen/Qwen2.5-3B-Instruct"
+    load_in_4bit: false
+    device: "auto"
+
+perception:
+  detector: "grounding_dino"          # 'grounding_dino', 'habitat_semantic', or 'mock'
+  model_id: "IDEA-Research/grounding-dino-tiny"
+  box_threshold: 0.30
+  text_threshold: 0.25
+  device: "auto"
+  min_depth_m: 0.15
+  max_depth_m: 10.0
+  merge_radius_m: 0.85                # 3D spatial deduplication radius across timesteps
+  adjacency_radius_m: 3.0             # 3D proximity threshold for object-object prompt adjacency
+  vision_token_mode: "paper_fixed"    # 'paper_fixed' (150 tok/frame -> ~0.9k/path) or 'gpt4o_tiles'
+
+navigator:
+  stop_distance_m: 3.0                # d_stop in Eq. 1 / Algorithm 2 (3.0m on R2R & REVERIE)
+  approach_reach_m: 1.25              # Subgoal completion distance for 'approach' in continuous mode
+  through_clearance_m: 1.25           # Extra forward clearance after reaching portal ('door')
+  elevation_change_m: 0.65            # Elevation delta for 'up' / 'down' skill completion
+  turn_threshold_deg: 18.0            # Heading deadband before issuing forward step
+  obstacle_clearance_m: 0.45          # Central depth threshold for reactive collision avoidance
+  max_steps_per_subgoal: 25           # Per-subgoal timeout in continuous control before replanning
+  scan_steps_on_missing: 12           # 12 * 30 deg = 360 deg scan when target object not visible
+
+eval:
+  vision_token_weight: 4.0            # lambda = 4 in U-Tok = L-Tok + lambda * V-Tok (Eq. 11)
+  max_episode_steps_continuous: 250
+  max_episode_steps_discrete: 15
+
+visualization:
+  save_video: false                   # Set true (or pass --save-video-dir) to record H.264 .mp4 trajectories
+  video_dir: "results/videos"
+  fps: 4
+  max_videos: 0                       # 0 = record all evaluated episodes
+  live_preview_path: ""               # Atomic JPEG path polled by Colab inline live preview monitor
+  inline_ipython: false               # Direct in-kernel IPython.display live streaming
+
+env:
+  mode: "habitat"                     # 'habitat' (continuous RGB-D) or 'discrete' (R2R / REVERIE graph)
+  data_root: "data"
+  rgb_width: 320
+  rgb_height: 240
+  hfov_deg: 90.0
+  sensor_height_m: 1.25
+  agent_height_m: 1.5
+  agent_radius_m: 0.1
+  forward_step_m: 0.25
+  turn_angle_deg: 30
+  gpu_device_id: 0

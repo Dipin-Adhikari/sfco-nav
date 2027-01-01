@@ -1,0 +1,12 @@
+# Core runtime (zero-dependency core works with PyYAML alone; GPU perception & local LLM use below)
+pyyaml>=6.0
+numpy>=1.24.0
+pillow>=10.0.0
+imageio-ffmpeg>=0.5.1
+torch>=2.2.0
+torchvision>=0.17.0
+transformers>=4.44.0
+accelerate>=0.33.0
+bitsandbytes>=0.43.0
+peft>=0.12.0
+scipy>=1.10.0
